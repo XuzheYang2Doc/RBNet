@@ -32,9 +32,7 @@ Leave the output paths blank to display plots without saving them.
 - **Ratings** use each group prefix (`normal_`, `STU_`, `expert_`) with each rater ID (`A`, `B`, `C`), as in `normal_A`.
 - **Timed ratings** use each rater ID with each time suffix (`_3s`, `_8s`, `_15s`), as in `A_3s`.
 
-In cells 1, 2, and 5, MAE is the mean absolute vertical distance from the
-fitted regression line. In cell 6, MAE is the mean absolute difference
-between ratings and reference values.
+
 
 ## Dependencies
 
