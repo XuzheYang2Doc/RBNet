@@ -1,102 +1,52 @@
-# RBNet method examples
+# RBNet
 
-These examples cover attention, feature visualization, GWAS summaries and
-device timing. They use synthetic inputs and illustrate individual methods.
-They do not reproduce the full experiments or their reported results.
+RBNet estimates rice blast severity from leaf images.
 
-## Region selection
+## Files
 
-The routing example follows the bi-level attention idea of Zhu et al.
-(BiFormer, CVPR 2023). It averages tokens within each region, ranks regions
-by similarity, then attends to tokens in the selected regions. The function
-shows one attention head. It assumes the input has already been grouped
-into regions and omits learned projections and positional encoding.
+| File | Purpose |
+| --- | --- |
+| [main_module.py](main_module.py) | `routed_attention` selects regions for token attention. `AdaptiveCoordinateExcitation` combines row, column, and channel information to refine feature maps. |
+| [visualization.py](visualization.py) | `plot_response` maps the mean absolute activation across channels to a heatmap scaled from 0 to 1. |
+| [figures.ipynb](figures.ipynb) | Compares model predictions and human ratings with reference severity values. |
+| [gwas.R](gwas.R) | `gwas_summary` and `gwas_plots` generate Manhattan and Q-Q plots for one trait. Rings mark variants with LOD scores of at least 3 by default. |
+| [latency.py](latency.py) | `measure` reports mean, median, and 95th-percentile latency in milliseconds on CPU or CUDA after warm-up. |
+| [nano.py](nano.py) | `nano_forward` runs CUDA inference with optional FP16 on Jetson. `telemetry` extracts power, GPU utilization, temperature, and RAM usage from a `tegrastats` line. |
 
-## Adaptive coordinate excitation
+## Severity plots
 
-The module pools along each spatial axis and combines two directional gates.
-It adds the resulting map to the input, refines local features and uses four
-independent projections to estimate channel weights. A residual connection
-preserves the input. The directional and channel operations draw on coordinate
-attention (Hou et al., CVPR 2021) and squeeze-and-excitation (Hu et al., CVPR 2018).
+Open [figures.ipynb](figures.ipynb) in Jupyter. Set `file_path` in the desired
+cell to an Excel workbook with one image per row on the first worksheet.
+Use percentages for severity and match the column names exactly.
+Leave the output paths blank to display plots without saving them.
 
-## Try the concepts in memory
+| Cell | Plot | Required columns |
+| --- | --- | --- |
+| 1 | RBNet vs. reference | `JSON`, `model` |
+| 2 | Six segmentation models vs. reference | `True value`, `Deeplabv3+`, `PSPNet`, `Segformer`, `Swin-Transformer`, `Unet`, `UperNet` |
+| 3 | Severity distributions | Cell 2 columns plus `RBNet` |
+| 4 and 5 | Group means and individual ratings | `JSON` and nine rating columns |
+| 6 | Rating bias and error by viewing time | `Image_ID`, `TRUE`, and nine timed rating columns |
+| 7 | Ratings and RBNet estimates by severity group | Cell 4 columns plus `model` |
 
-The example uses PyTorch, NumPy and Matplotlib.
+- **Ratings** use each group prefix (`normal_`, `STU_`, `expert_`) with each rater ID (`A`, `B`, `C`), as in `normal_A`.
+- **Timed ratings** use each rater ID with each time suffix (`_3s`, `_8s`, `_15s`), as in `A_3s`.
 
-```python
-import torch
-import matplotlib.pyplot as plt
-from attention import AdaptiveCoordinateExcitation, routed_attention
-from visualization import plot_response
+In cells 1, 2, and 5, MAE is the mean absolute vertical distance from the
+fitted regression line. In cell 6, MAE is the mean absolute difference
+between ratings and reference values.
 
-tokens = torch.randn(1, 6, 4, 8)
-context, selected = routed_attention(tokens, tokens, tokens, neighbors=2)
-assert context.shape == tokens.shape
-assert selected.shape == (1, 6, 2)
+## Dependencies
 
-module = AdaptiveCoordinateExcitation(8).eval()
-with torch.no_grad():
-    output = module(torch.randn(1, 8, 12, 18))
+- Python modules use PyTorch, NumPy, and Matplotlib.
+- The notebook uses Jupyter, pandas, NumPy, Matplotlib, seaborn, scikit-learn, and openpyxl for Excel input.
+- GWAS plots use R and ggplot2.
 
-figure, axis = plt.subplots()
-image = plot_response(output[0].numpy(), axis)
-figure.colorbar(image, ax=axis)
-plt.show()
-```
+## References
 
-The heatmap shows the mean absolute response across channels, scaled within
-one feature map. A constant response maps to zero. Color indicates relative
-activation strength and carries no class probability interpretation.
+The attention modules draw on BiFormer (Zhu et al., 2023), coordinate attention
+(Hou et al., 2021), and squeeze-and-excitation networks (Hu et al., 2018).
 
-## GWAS summary analysis in R
+## License
 
-Use one trait per call. Supply aligned vectors of chromosome numbers,
-positions and marginal P values. Optional multilocus LOD scores must refer
-to the same rows. Use a missing value for a marker without a score.
-The default retention rule is LOD at least 3. The plot uses rings to mark
-retained points, independently of their height. The quantile plot uses all
-marginal tests. These functions process results after model fitting.
-
-The plotting function uses ggplot2. The following values are synthetic.
-
-```r
-stats <- gwas_summary(
-  chromosome = c(1, 1, 2, 2, 2), position = c(1, 4, 2, 5, 8),
-  p_value = c(0.5, 0.02, 0.7, 0.3, 0.001), lod = c(NA, 3, NA, NA, 4)
-)
-plots <- gwas_plots(stats)
-print(plots$manhattan)
-print(plots$qq)
-```
-
-## Jetson Orin Nano and latency
-
-The Nano example uses an evaluation module and a tensor already on the same
-CUDA device. Mixed precision uses FP16 where supported. The telemetry helper
-accepts one tegrastats line and returns numeric readings. Unavailable fields
-are returned as None. Total board input power includes more than the GPU.
-
-The timer excludes warm-up calls and synchronizes the selected CUDA device
-before and after each measured call. It reports wall-clock milliseconds per
-call, including dispatch and completion, with mean, median and 95th percentile.
-Only work inside the callable is measured. The example measures a single
-module with a resident input, so it excludes transfers and preprocessing.
-
-```python
-from latency import measure
-from nano import nano_forward, telemetry
-
-print(telemetry("GR3D_FREQ 30% gpu@44C VDD_IN 4200mW"))
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-block = AdaptiveCoordinateExcitation(8).eval().to(device)
-sample = torch.randn(1, 8, 12, 18, device=device)
-
-def operation():
-    if sample.is_cuda:
-        return nano_forward(block, sample)
-    return block(sample)
-
-report = measure(operation, device=device)
-print(report["median_ms"])
-```
+[Apache License 2.0](LICENSE)
