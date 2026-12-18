@@ -1,6 +1,6 @@
 # RBNet
 
-RBNet estimates rice blast severity from leaf images.
+RBNet estimates rice blast severity from leaf images,then into GWAS
 
 ## Files
 
